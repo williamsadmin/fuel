@@ -189,8 +189,9 @@
         <div class="grid3">
           <div class="field"><label class="lbl" for="f-ppl">Pence/litre</label><input type="number" inputmode="decimal" min="0" step="any" id="f-ppl" placeholder="192.9" oninput="onPriceInput()" onchange="tidyPplField('f-ppl'); onPriceInput();"></div>
           <div class="field"><label class="lbl" for="f-litres">Litres</label><input type="number" inputmode="decimal" min="0" step="0.01" id="f-litres" placeholder="0.00" oninput="onPriceInput()"></div>
-          <div class="field"><label class="lbl" for="f-total">Cost £</label><input type="number" inputmode="decimal" min="0" step="0.01" id="f-total" placeholder="0.00" oninput="onPriceInput()"></div>
+          <div class="field"><label class="lbl" for="f-total">Cost £</label><input type="number" inputmode="decimal" min="0" step="0.01" id="f-total" placeholder="0.00" oninput="onPriceInput('f-total')"></div>
         </div>
+        <p class="item-note" id="f-price-note" style="margin:-4px 0 12px;" hidden></p>
         <div class="field"><label class="lbl" for="f-station">Station</label><input type="text" id="f-station" list="station-options" placeholder="e.g. Tesco Extra" autocomplete="off"><datalist id="station-options"></datalist></div>
         <label class="check"><input type="checkbox" id="f-full" checked onchange="updateFillupPreview()"><span><strong>Filled to full</strong><small>Untick for a top-up. MPG is measured between full tanks.</small></span></label>
         <label class="check"><input type="checkbox" id="f-missed" onchange="updateFillupPreview()"><span><strong>I missed logging a fill-up before this one</strong><small>Skips the MPG for this tank so the gap doesn't throw it off.</small></span></label>
@@ -351,6 +352,10 @@ let currentView = 'dashboard';
 // 'pl' = price & litres (standard), 'tp' = cost & price, 'tl' = cost & litres.
 let priceMode = 'pl';
 const PRICE_MODE_COMPUTED = { pl: 'f-total', tp: 'f-litres', tl: 'f-ppl' };
+// In price & litres mode the cost is worked out, but the amount actually
+// charged can be typed over it (pumps measure litres more precisely than
+// they display, so the charge can be a penny or so different).
+let totalManual = false;
 
 // ---------- HELPERS ----------
 function escapeHtml(s){
@@ -867,6 +872,7 @@ function resetFillupForm(){
   document.getElementById('f-full').checked = true;
   document.getElementById('f-missed').checked = false;
   document.getElementById('f-edit-btns').hidden = true;
+  totalManual = false;
   setPriceMode('pl');
 }
 
@@ -882,8 +888,8 @@ function editFillup(id){
   document.getElementById('f-odo').value = f.odometer;
   document.getElementById('f-litres').value = f.litres;
   document.getElementById('f-total').value = f.totalCost.toFixed(2);
-  document.getElementById('f-ppl').value = f.litres > 0 ? editablePpl(f) : '';
-  tidyPplField('f-ppl');
+  priceMode = 'pl';
+  setEditPrice(f);
   document.getElementById('f-full').checked = f.fullTank;
   document.getElementById('f-missed').checked = f.missedPrevious;
   document.getElementById('f-station').value = f.station;
@@ -895,28 +901,57 @@ function editFillup(id){
   else window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
-// Price per litre to show when editing: 1dp as on the pump, unless that
-// wouldn't give back the saved cost to the penny.
-function editablePpl(f){
+// When editing, show the price as on the pump (1dp). If that times the
+// litres isn't the saved cost, the cost was typed in, so it's kept as is.
+// A price under 10p can only be the old pounds-for-pence slip, so that one
+// is shown exactly (and read as pounds) to correct the cost.
+function setEditPrice(f){
+  const pplEl = document.getElementById('f-ppl');
+  if(!(f.litres > 0)){ pplEl.value = ''; totalManual = true; return; }
   const exact = f.totalCost / f.litres * 100;
+  if(exact < 10){
+    pplEl.value = String(Number(exact.toFixed(3)));
+    tidyPplField('f-ppl');
+    totalManual = false;
+    return;
+  }
   const rounded = Number(exact.toFixed(1));
-  return (f.litres * rounded / 100).toFixed(2) === f.totalCost.toFixed(2) ? rounded.toFixed(1) : String(Number(exact.toFixed(3)));
+  pplEl.value = rounded.toFixed(1);
+  totalManual = (f.litres * rounded / 100).toFixed(2) !== f.totalCost.toFixed(2);
 }
 
-// The two fields for the chosen mode are typed; the third is locked and
-// worked out from them. Switching mode keeps whatever is already filled in.
+// The two fields for the chosen mode are typed; the third is worked out.
+// In price & litres mode the worked-out cost can still be typed over.
+// Switching mode keeps whatever is already filled in.
 function setPriceMode(mode){
+  if(priceMode !== 'pl' && mode === 'pl' && numVal('f-total') != null) totalManual = true;
   priceMode = mode;
   document.querySelectorAll('.seg button').forEach(b => b.classList.toggle('active', b.dataset.mode === mode));
   ['f-ppl', 'f-litres', 'f-total'].forEach(id => {
     const el = document.getElementById(id);
     const computed = id === PRICE_MODE_COMPUTED[mode];
-    el.readOnly = computed;
-    el.tabIndex = computed ? -1 : 0;
-    el.classList.toggle('auto', computed);
+    const overridable = mode === 'pl' && id === 'f-total';
+    el.readOnly = computed && !overridable;
+    el.tabIndex = computed && !overridable ? -1 : 0;
   });
   recalcPrice();
   updateFillupPreview();
+}
+
+function updatePriceNote(){
+  const el = document.getElementById('f-price-note');
+  const total = document.getElementById('f-total');
+  total.classList.toggle('auto', priceMode === 'pl' ? !totalManual : PRICE_MODE_COMPUTED[priceMode] === 'f-total');
+  ['f-ppl', 'f-litres'].forEach(id => document.getElementById(id).classList.toggle('auto', PRICE_MODE_COMPUTED[priceMode] === id));
+  const ppl = pplPence('f-ppl'), litres = numVal('f-litres'), typed = numVal('f-total');
+  let text = '';
+  if(priceMode === 'pl' && ppl != null && litres != null){
+    const worked = (litres * ppl / 100).toFixed(2);
+    if(!totalManual) text = 'Worked out from price × litres. If you were charged a different amount, type it in.';
+    else if(typed != null && typed.toFixed(2) !== worked) text = `Using the £${typed.toFixed(2)} you were charged (price × litres is £${worked}). Clear it to go back to the worked-out cost.`;
+  }
+  el.hidden = !text;
+  el.textContent = text;
 }
 
 // Pump prices are in pence (192.9), but receipts sometimes show pounds
@@ -936,12 +971,17 @@ function tidyPplField(id){
 function recalcPrice(){
   const ppl = pplPence('f-ppl'), litres = numVal('f-litres'), total = numVal('f-total');
   const set = (id, v) => { document.getElementById(id).value = v; };
-  if(priceMode === 'pl') set('f-total', ppl != null && litres != null ? (litres * ppl / 100).toFixed(2) : '');
+  if(priceMode === 'pl' && !totalManual) set('f-total', ppl != null && litres != null ? (litres * ppl / 100).toFixed(2) : '');
   if(priceMode === 'tp') set('f-litres', total != null && ppl ? (total / ppl * 100).toFixed(2) : '');
   if(priceMode === 'tl') set('f-ppl', total != null && litres ? (total / litres * 100).toFixed(1) : '');
+  updatePriceNote();
 }
 
-function onPriceInput(){ recalcPrice(); updateFillupPreview(); }
+function onPriceInput(field){
+  if(field === 'f-total' && priceMode === 'pl') totalManual = numVal('f-total') != null;
+  recalcPrice();
+  updateFillupPreview();
+}
 
 function draftFillup(){
   const v = formVehicle();
