@@ -175,6 +175,7 @@
     <section class="view" id="view-fillups">
       <div class="card" id="fillup-form-card">
         <h2 id="fillup-form-title">Log a fill-up</h2>
+        <div class="field"><label class="lbl" for="f-vehicle">Vehicle</label><select id="f-vehicle" onchange="onFillupVehicleChange()"></select></div>
         <div class="grid2">
           <div class="field"><label class="lbl" for="f-date">Date</label><input type="date" id="f-date" onchange="updateFillupPreview()"></div>
           <div class="field"><label class="lbl" for="f-odo">Odometer (miles)</label><input type="number" inputmode="numeric" min="0" step="1" id="f-odo" oninput="updateFillupPreview()"></div>
@@ -207,6 +208,7 @@
 
     <!-- VEHICLES -->
     <section class="view" id="view-vehicles">
+      <button class="link-btn" id="v-back-to-fillup" style="margin-bottom:8px;" onclick="switchView('fillups')" hidden>&larr; Back to your fill-up</button>
       <div id="vehicle-list"></div>
       <div class="card">
         <h2 id="vehicle-form-title">Add a vehicle</h2>
@@ -341,6 +343,8 @@ let fillups = [];
 let selectedVehicleId = null;
 let editingFillupId = null;
 let editingVehicleId = null;
+let fillupVehicleId = null; // vehicle chosen in the fill-up form
+let returnToFillupAfterVehicle = false; // came from "Add a new vehicle" in the fill-up form
 let currentView = 'dashboard';
 // Which two of price-per-litre, litres and cost are typed; the third is worked out.
 // 'pl' = price & litres (standard), 'tp' = cost & price, 'tl' = cost & litres.
@@ -578,6 +582,7 @@ function vehicleStats(vehicleId){
 
 // ---------- NAVIGATION ----------
 function switchView(view){
+  if(view !== 'vehicles') returnToFillupAfterVehicle = false;
   currentView = view;
   document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.id === 'view-' + view));
   document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.view === view));
@@ -596,6 +601,12 @@ function renderCurrentView(){
 
 function selectedVehicle(){
   return vehicles.find(v => v.id === selectedVehicleId) || null;
+}
+
+// The vehicle the fill-up form is for: the one picked in its dropdown
+// (which can differ from the selected vehicle when moving a fill-up).
+function formVehicle(){
+  return vehicles.find(v => v.id === fillupVehicleId) || selectedVehicle();
 }
 
 function selectedVehicleKey(){ return 'fuelSelectedVehicle_' + (currentUser ? currentUser.id : ''); }
@@ -776,9 +787,11 @@ function renderFillups(){
     return;
   }
   if(!editingFillupId && !val('f-date')) resetFillupForm();
+  if(!editingFillupId) fillupVehicleId = v.id;
+  populateFillupVehicleOptions();
   const s = vehicleStats(v.id);
   document.getElementById('fillup-count').textContent = s.count ? String(s.count) : '';
-  const latest = s.latestOdo;
+  const latest = vehicleStats(formVehicle().id).latestOdo;
   document.getElementById('f-odo').placeholder = latest != null ? `Last: ${milesText(latest)}` : 'e.g. 45210';
   // Stations you've used (any vehicle), most visited first, so names stay consistent.
   const visits = new Map();
@@ -799,6 +812,38 @@ function renderFillups(){
     ? sortByOdometer(s.list).reverse().map(f => fillupItemHtml(f, s.byFill.get(f.id), s.gaps.get(f.id))).join('') + startRow
     : startRow + '<p class="empty">No fill-ups yet. Log your first one above. Fill to full so MPG can be measured from it.</p>';
   updateFillupPreview();
+}
+
+function populateFillupVehicleOptions(){
+  const current = formVehicle();
+  document.getElementById('f-vehicle').innerHTML =
+    vehicles.map(v => `<option value="${v.id}" ${current && v.id === current.id ? 'selected' : ''}>${escapeHtml(v.name)}${v.registration ? ` (${escapeHtml(v.registration)})` : ''}</option>`).join('')
+    + '<option value="__new">+ Add a new vehicle…</option>';
+}
+
+// Picking a vehicle switches to it (when editing, it moves that fill-up on
+// save instead). "Add a new vehicle" opens the vehicle form and comes back here.
+function onFillupVehicleChange(){
+  const sel = document.getElementById('f-vehicle');
+  if(sel.value === '__new'){
+    sel.value = formVehicle() ? formVehicle().id : '';
+    resetVehicleForm();
+    switchView('vehicles');
+    returnToFillupAfterVehicle = true;
+    renderVehicles();
+    setStatus('v-status', '', false);
+    document.getElementById('v-name').focus();
+    return;
+  }
+  fillupVehicleId = sel.value;
+  if(editingFillupId){
+    const v = formVehicle();
+    const latest = vehicleStats(v.id).latestOdo;
+    document.getElementById('f-odo').placeholder = latest != null ? `Last: ${milesText(latest)}` : 'e.g. 45210';
+    updateFillupPreview();
+  } else {
+    selectVehicle(sel.value);
+  }
 }
 
 function startNewFillup(){
@@ -823,6 +868,8 @@ function editFillup(id){
   if(!f) return;
   if(f.vehicleId !== selectedVehicleId) selectVehicle(f.vehicleId);
   editingFillupId = id;
+  fillupVehicleId = f.vehicleId;
+  populateFillupVehicleOptions();
   document.getElementById('fillup-form-title').textContent = 'Edit fill-up';
   document.getElementById('f-date').value = f.date;
   document.getElementById('f-odo').value = f.odometer;
@@ -875,7 +922,7 @@ function recalcPrice(){
 function onPriceInput(){ recalcPrice(); updateFillupPreview(); }
 
 function draftFillup(){
-  const v = selectedVehicle();
+  const v = formVehicle();
   if(!v) return null;
   return {
     id: '__draft', vehicleId: v.id, date: val('f-date') || todayStr(),
@@ -890,7 +937,7 @@ function fillupPreviewText(){
   const d = draftFillup();
   if(!d || !d.odometer || !d.litres) return null;
   const others = fillups.filter(f => f.vehicleId === d.vehicleId && f.id !== editingFillupId);
-  const info = computeSegments([...others, d], selectedVehicle()).byFill.get('__draft');
+  const info = computeSegments([...others, d], formVehicle()).byFill.get('__draft');
   if(info.kind === 'segment'){
     const seg = info.seg;
     const since = seg.fromStart ? 'your starting point' : 'your last full tank';
@@ -906,7 +953,7 @@ function fillupPreviewText(){
 function odometerWarning(){
   const d = draftFillup();
   if(!d || !d.odometer) return null;
-  const sp = startPoint(selectedVehicle());
+  const sp = startPoint(formVehicle());
   const others = fillups.filter(f => f.vehicleId === d.vehicleId && f.id !== editingFillupId).concat(sp ? [sp] : []);
   const before = others.filter(f => f.date <= d.date).map(f => f.odometer);
   const after = others.filter(f => f.date > d.date).map(f => f.odometer);
@@ -926,7 +973,7 @@ function updateFillupPreview(){
 }
 
 async function saveFillup(){
-  const v = selectedVehicle();
+  const v = formVehicle();
   if(!v){ setStatus('f-status', 'Add a vehicle first.', true); return; }
   const date = val('f-date');
   const odometer = numVal('f-odo'), litres = numVal('f-litres'), total = numVal('f-total');
@@ -967,6 +1014,7 @@ async function deleteFillup(){
 
 // ---------- VEHICLES ----------
 function renderVehicles(){
+  document.getElementById('v-back-to-fillup').hidden = !returnToFillupAfterVehicle;
   const el = document.getElementById('vehicle-list');
   el.innerHTML = vehicles.length
     ? `<div class="section-title" style="margin-top:4px;">Your vehicles</div>` + vehicles.map(v => {
@@ -1036,12 +1084,18 @@ async function saveVehicle(){
     : await sb.from('fuel_vehicles').insert({ ...payload, owner_id: currentUser.id });
   if(error){ setStatus('v-status', error.message, true); return; }
   const hadNone = vehicles.length === 0;
+  const backToFillup = returnToFillupAfterVehicle && !wasEditing;
   await loadData();
   if(!wasEditing){
     const added = vehicles.filter(v => v.name === name).pop();
-    if(added) selectVehicle(added.id);
+    if(added){
+      fillupVehicleId = added.id;
+      // While editing a fill-up, keep the edit open; it moves to the new vehicle on save.
+      if(!(backToFillup && editingFillupId)) selectVehicle(added.id);
+    }
   }
   resetVehicleForm();
+  if(backToFillup){ switchView('fillups'); populateFillupVehicleOptions(); updateFillupPreview(); return; }
   if(hadNone){ switchView('dashboard'); return; }
   renderCurrentView();
   setStatus('v-status', wasEditing ? 'Vehicle updated.' : 'Vehicle added.', false);
