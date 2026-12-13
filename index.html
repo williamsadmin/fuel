@@ -120,6 +120,7 @@
   #reset-screen{display:none;}
 
   .banner{background:rgba(255,107,107,.1);border:1px solid rgba(255,107,107,.4);color:#FFC2C2;border-radius:12px;padding:12px 14px;margin-bottom:14px;font-size:14px;}
+  .banner.ok{background:rgba(61,220,151,.1);border-color:rgba(61,220,151,.4);color:var(--good);font-weight:600;}
 </style>
 </head>
 <body>
@@ -186,7 +187,7 @@
           <button type="button" data-mode="tl" onclick="setPriceMode('tl')">Cost &amp; litres</button>
         </div>
         <div class="grid3">
-          <div class="field"><label class="lbl" for="f-ppl">Pence/litre</label><input type="number" inputmode="decimal" min="0" step="0.1" id="f-ppl" placeholder="0.0" oninput="onPriceInput()"></div>
+          <div class="field"><label class="lbl" for="f-ppl">Pence/litre</label><input type="number" inputmode="decimal" min="0" step="any" id="f-ppl" placeholder="e.g. 192.9" oninput="onPriceInput()" onchange="tidyPplField('f-ppl'); onPriceInput();"></div>
           <div class="field"><label class="lbl" for="f-litres">Litres</label><input type="number" inputmode="decimal" min="0" step="0.01" id="f-litres" placeholder="0.00" oninput="onPriceInput()"></div>
           <div class="field"><label class="lbl" for="f-total">Cost £</label><input type="number" inputmode="decimal" min="0" step="0.01" id="f-total" placeholder="0.00" oninput="onPriceInput()"></div>
         </div>
@@ -253,7 +254,7 @@
         <div class="grid3">
           <div class="field"><label class="lbl" for="t-miles">Miles</label><input type="number" inputmode="decimal" min="0" id="t-miles" oninput="renderTripCalc()"></div>
           <div class="field"><label class="lbl" for="t-mpg">MPG</label><input type="number" inputmode="decimal" min="0" step="0.1" id="t-mpg" oninput="renderTripCalc()"></div>
-          <div class="field"><label class="lbl" for="t-ppl">Price p/L</label><input type="number" inputmode="decimal" min="0" step="0.1" id="t-ppl" oninput="renderTripCalc()"></div>
+          <div class="field"><label class="lbl" for="t-ppl">Price p/L</label><input type="number" inputmode="decimal" min="0" step="any" id="t-ppl" placeholder="e.g. 192.9" oninput="renderTripCalc()" onchange="tidyPplField('t-ppl'); renderTripCalc();"></div>
         </div>
         <label class="check"><input type="checkbox" id="t-return" onchange="renderTripCalc()"><span><strong>Return trip</strong><small>Doubles the distance.</small></span></label>
         <button class="link-btn" id="t-fill-btn" onclick="fillTripFromVehicle()" hidden></button>
@@ -650,10 +651,15 @@ function periodTilesHtml(p){
   </div>`;
 }
 
+// One-off confirmation shown at the top of the dashboard, e.g. after saving.
+let dashboardFlash = '';
+
 function renderDashboard(){
   const el = document.getElementById('dashboard-body');
   const v = selectedVehicle();
   if(!v){ el.innerHTML = noVehicleHtml(); return; }
+  const flash = dashboardFlash;
+  dashboardFlash = '';
   const s = vehicleStats(v.id);
   const a = s.averages;
   const recent = sortByOdometer(s.list).reverse().slice(0, 3);
@@ -661,6 +667,7 @@ function renderDashboard(){
     ? `Last tank ${num(s.lastMpg, 1)} · best ${num(s.best, 1)} · worst ${num(s.worst, 1)}`
     : (s.count ? 'Your MPG shows once you have two full-tank fill-ups.' : 'Log a full tank and MPG is measured from there.');
   el.innerHTML = `
+    ${flash ? `<div class="banner ok">${escapeHtml(flash)}</div>` : ''}
     ${startPoint(v) ? '' : `<div class="banner" style="background:var(--accent-soft);border-color:rgba(255,138,61,.4);color:#FFC59E;">
       ${escapeHtml(v.name)} has no starting point yet. <button class="link-btn" style="padding:0;" onclick="switchView('vehicles'); editVehicle('${v.id}')">Add one</button>
     </div>`}
@@ -876,6 +883,7 @@ function editFillup(id){
   document.getElementById('f-litres').value = f.litres;
   document.getElementById('f-total').value = f.totalCost.toFixed(2);
   document.getElementById('f-ppl').value = f.litres > 0 ? editablePpl(f) : '';
+  tidyPplField('f-ppl');
   document.getElementById('f-full').checked = f.fullTank;
   document.getElementById('f-missed').checked = f.missedPrevious;
   document.getElementById('f-station').value = f.station;
@@ -911,8 +919,22 @@ function setPriceMode(mode){
   updateFillupPreview();
 }
 
+// Pump prices are in pence (192.9), but receipts sometimes show pounds
+// (£1.929). No fuel costs under 10p a litre, so anything below 10 is pounds.
+function pplPence(id){
+  const v = numVal(id);
+  if(v == null) return null;
+  return v > 0 && v < 10 ? v * 100 : v;
+}
+
+// Once the box is left, show a pounds price as pence so it's clear what was used.
+function tidyPplField(id){
+  const v = numVal(id);
+  if(v != null && v > 0 && v < 10) document.getElementById(id).value = String(Math.round(v * 100 * 1000) / 1000);
+}
+
 function recalcPrice(){
-  const ppl = numVal('f-ppl'), litres = numVal('f-litres'), total = numVal('f-total');
+  const ppl = pplPence('f-ppl'), litres = numVal('f-litres'), total = numVal('f-total');
   const set = (id, v) => { document.getElementById(id).value = v; };
   if(priceMode === 'pl') set('f-total', ppl != null && litres != null ? (litres * ppl / 100).toFixed(2) : '');
   if(priceMode === 'tp') set('f-litres', total != null && ppl ? (total / ppl * 100).toFixed(2) : '');
@@ -998,8 +1020,14 @@ async function saveFillup(){
   if(error){ setStatus('f-status', error.message, true); return; }
   await loadData();
   resetFillupForm();
-  renderCurrentView();
-  setStatus('f-status', wasEditing ? 'Fill-up updated.' : `Saved.${preview && preview.mpg ? ` ${num(preview.mpg, 1)} mpg on that tank.` : ''}`, false);
+  if(wasEditing){
+    renderCurrentView();
+    setStatus('f-status', 'Fill-up updated.', false);
+    return;
+  }
+  dashboardFlash = `Fill-up saved.${preview && preview.mpg ? ` ${num(preview.mpg, 1)} mpg on that tank.` : ''}`;
+  if(v.id !== selectedVehicleId) selectVehicle(v.id);
+  switchView('dashboard');
 }
 
 async function deleteFillup(){
@@ -1130,7 +1158,7 @@ function renderMpgCalc(){
 }
 
 function renderTripCalc(){
-  const oneWay = numVal('t-miles'), mpg = numVal('t-mpg'), ppl = numVal('t-ppl');
+  const oneWay = numVal('t-miles'), mpg = numVal('t-mpg'), ppl = pplPence('t-ppl');
   const el = document.getElementById('t-out');
   if(!oneWay || !mpg){ el.innerHTML = ''; return; }
   const miles = oneWay * (document.getElementById('t-return').checked ? 2 : 1);
