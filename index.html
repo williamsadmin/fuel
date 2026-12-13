@@ -63,7 +63,7 @@
   .field{margin-bottom:12px;min-width:0;}
   label.lbl{display:block;font-size:13px;color:var(--dim);margin:0 0 6px;font-weight:600;}
   input,select,textarea{width:100%;background:var(--surface-2);border:1px solid var(--border);border-radius:10px;color:var(--text);font:inherit;font-size:16px;padding:11px 12px;}
-  input::placeholder,textarea::placeholder{color:#5D6977;}
+  input::placeholder,textarea::placeholder{color:#5D6977;text-transform:none;}
   input:focus,select:focus,textarea:focus{outline:2px solid var(--accent);outline-offset:-1px;border-color:transparent;}
   textarea{min-height:64px;resize:vertical;}
   .grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px;}
@@ -217,6 +217,13 @@
             <select id="v-fuel"><option>Petrol</option><option>Diesel</option><option>Hybrid</option><option>LPG</option><option>Other</option></select>
           </div>
         </div>
+        <label class="lbl" style="margin-top:4px;">Starting point</label>
+        <p class="item-note" style="margin:0 0 8px;">The date and mileage when you got it or started tracking. Miles tracked and miles per day count from here.</p>
+        <div class="grid2">
+          <div class="field"><label class="lbl" for="v-start-date">Date</label><input type="date" id="v-start-date"></div>
+          <div class="field"><label class="lbl" for="v-start-odo">Mileage</label><input type="number" inputmode="numeric" min="0" step="1" id="v-start-odo" placeholder="e.g. 44886"></div>
+        </div>
+        <label class="check"><input type="checkbox" id="v-start-full"><span><strong>Tank was full at this point</strong><small>Only tick if it was filled to full, so your first fill-up can give an MPG. Leave unticked if you're not sure.</small></span></label>
         <button class="btn" onclick="saveVehicle()">Save vehicle</button>
         <div class="btn-row" id="v-edit-btns" hidden>
           <button class="btn ghost" onclick="resetVehicleForm()">Cancel edit</button>
@@ -368,7 +375,23 @@ function val(id){ return document.getElementById(id).value; }
 function numVal(id){ const v = document.getElementById(id).value; return v === '' ? null : Number(v); }
 
 function rowToVehicle(r){
-  return { id: r.id, name: r.name, registration: r.registration || '', fuelType: r.fuel_type || 'Petrol', createdAt: r.created_at };
+  return {
+    id: r.id, name: r.name, registration: r.registration || '', fuelType: r.fuel_type || 'Petrol', createdAt: r.created_at,
+    startDate: r.start_date || null, startOdometer: r.start_odometer == null ? null : Number(r.start_odometer),
+    startTankFull: !!r.start_tank_full
+  };
+}
+
+// The vehicle's starting point as a pretend fill-up with no fuel bought,
+// so the same maths can measure from it. A full tank there makes it an MPG
+// baseline (with unknown cost); otherwise it only counts for miles and days.
+function startPoint(vehicle){
+  if(!vehicle || vehicle.startOdometer == null || !vehicle.startDate) return null;
+  return {
+    id: '__start', vehicleId: vehicle.id, date: vehicle.startDate, odometer: vehicle.startOdometer,
+    litres: 0, totalCost: null, fullTank: vehicle.startTankFull, missedPrevious: false,
+    station: '', notes: '', createdAt: '', isStart: true
+  };
 }
 function rowToFillup(r){
   return {
@@ -390,13 +413,16 @@ function sortByOdometer(list){
 // start of the tank plus any top-ups, and that start fill-up's station is
 // the one whose fuel the tank used. A fill-up marked "missed one before
 // this" breaks the chain, so that tank is skipped and the next full fill-up
-// becomes the new starting point.
-function computeSegments(list){
+// becomes the new starting point. A vehicle's starting point with a full
+// tank works as the first baseline, but its fuel cost is unknown, so that
+// first tank has an MPG and no cost per mile.
+function computeSegments(list, vehicle){
   const byFill = new Map();
   const segments = [];
   let start = null;
   let litres = 0, cost = 0;
-  sortByOdometer(list).forEach(f => {
+  const sp = startPoint(vehicle);
+  sortByOdometer(sp ? [sp, ...list] : list).forEach(f => {
     if(f.missedPrevious || !start){
       start = f.fullTank ? f : null;
       litres = 0;
@@ -406,13 +432,13 @@ function computeSegments(list){
     }
     litres += f.litres;
     if(!f.fullTank){
-      cost += f.totalCost;
+      if(cost != null) cost += f.totalCost;
       byFill.set(f.id, { kind: 'partial' });
       return;
     }
     const miles = f.odometer - start.odometer;
     if(miles > 0 && litres > 0){
-      const seg = { endId: f.id, date: f.date, miles, litres, cost, mpg: mpgFrom(miles, litres), station: start.station };
+      const seg = { endId: f.id, date: f.date, miles, litres, cost, mpg: mpgFrom(miles, litres), station: start.station, fromStart: !!start.isStart };
       segments.push(seg);
       byFill.set(f.id, { kind: 'segment', seg });
     } else {
@@ -429,15 +455,16 @@ function daysBetween(a, b){
   return Math.round((new Date(b + 'T00:00:00') - new Date(a + 'T00:00:00')) / 86400000);
 }
 
-// Days and miles since the previous fill-up of any kind, as in the spreadsheet.
-function computeGaps(list){
+// Days and miles since the previous fill-up of any kind (or the vehicle's
+// starting point), as in the spreadsheet.
+function computeGaps(list, vehicle){
   const gaps = new Map();
-  let prev = null;
+  let prev = startPoint(vehicle);
   sortByOdometer(list).forEach(f => {
     if(prev){
       const days = daysBetween(prev.date, f.date);
       const miles = f.odometer - prev.odometer;
-      gaps.set(f.id, { days, miles, perDay: days > 0 ? miles / days : null });
+      gaps.set(f.id, { days, miles, perDay: days > 0 ? miles / days : null, fromStart: !!prev.isStart });
     }
     prev = f;
   });
@@ -482,17 +509,20 @@ function stationStats(list, segments){
     return map.get(key);
   };
   list.forEach(f => { const e = entry(f.station); e.visits += 1; e.litres += f.litres; e.spent += f.totalCost; });
-  segments.forEach(s => entry(s.station).segs.push(s));
+  segments.filter(s => !s.fromStart).forEach(s => entry(s.station).segs.push(s));
   return [...map.values()]
     .map(e => ({ ...e, ppl: e.litres > 0 ? e.spent / e.litres * 100 : null, mpg: summariseSegments(e.segs).mpg, tanks: e.segs.length }))
     .sort((a, b) => b.visits - a.visits || a.name.localeCompare(b.name));
 }
 
+// Cost per mile only counts tanks whose fuel cost is known.
 function summariseSegments(segs){
   const miles = segs.reduce((s, x) => s + x.miles, 0);
   const litres = segs.reduce((s, x) => s + x.litres, 0);
-  const cost = segs.reduce((s, x) => s + x.cost, 0);
-  return { miles, litres, cost, mpg: miles > 0 ? mpgFrom(miles, litres) : null, ppm: miles > 0 ? cost / miles * 100 : null };
+  const costed = segs.filter(x => x.cost != null);
+  const costedMiles = costed.reduce((s, x) => s + x.miles, 0);
+  const cost = costed.reduce((s, x) => s + x.cost, 0);
+  return { miles, litres, cost, mpg: miles > 0 ? mpgFrom(miles, litres) : null, ppm: costedMiles > 0 ? cost / costedMiles * 100 : null };
 }
 
 function periodStats(list, segments, from){
@@ -504,11 +534,14 @@ function periodStats(list, segments, from){
 }
 
 function vehicleStats(vehicleId){
+  const vehicle = vehicles.find(v => v.id === vehicleId);
   const list = fillups.filter(f => f.vehicleId === vehicleId);
-  const { byFill, segments } = computeSegments(list);
-  const gaps = computeGaps(list);
-  const ordered = sortByOdometer(list);
-  const odos = list.map(f => f.odometer);
+  const { byFill, segments } = computeSegments(list, vehicle);
+  const gaps = computeGaps(list, vehicle);
+  const sp = startPoint(vehicle);
+  // With a starting point, the averages run from it rather than the first fill-up.
+  const ordered = sortByOdometer(sp ? [sp, ...list] : list);
+  const odos = ordered.map(f => f.odometer);
   const mpgs = segments.map(s => s.mpg);
   const spent = list.reduce((s, f) => s + f.totalCost, 0);
   const litres = list.reduce((s, f) => s + f.litres, 0);
@@ -615,8 +648,11 @@ function renderDashboard(){
   const recent = sortByOdometer(s.list).reverse().slice(0, 3);
   const heroSub = s.overall.mpg != null
     ? `Last tank ${num(s.lastMpg, 1)} · best ${num(s.best, 1)} · worst ${num(s.worst, 1)}`
-    : (s.count ? 'Your MPG shows once you have two full-tank fill-ups.' : 'Log a full tank to set your starting point.');
+    : (s.count ? 'Your MPG shows once you have two full-tank fill-ups.' : 'Log a full tank and MPG is measured from there.');
   el.innerHTML = `
+    ${startPoint(v) ? '' : `<div class="banner" style="background:var(--accent-soft);border-color:rgba(255,138,61,.4);color:#FFC59E;">
+      ${escapeHtml(v.name)} has no starting point yet. <button class="link-btn" style="padding:0;" onclick="switchView('vehicles'); editVehicle('${v.id}')">Add one</button>
+    </div>`}
     <div class="card hero">
       <div class="hero-label">Average MPG · ${escapeHtml(v.name)}</div>
       <div class="hero-value">${s.overall.mpg != null ? num(s.overall.mpg, 1) : '—'}<small>${s.overall.mpg != null ? 'mpg' : ''}</small></div>
@@ -710,7 +746,7 @@ async function saveRenameStation(){
 
 // ---------- FILL-UPS ----------
 function fillupItemHtml(f, info, gap){
-  let badge = '<span class="badge muted">Start point</span>';
+  let badge = '<span class="badge muted">Baseline</span>';
   if(info && info.kind === 'segment') badge = `<span class="badge">${num(info.seg.mpg, 1)} mpg</span>`;
   else if(info && info.kind === 'partial') badge = '<span class="badge muted">Top-up</span>';
   const ppl = f.litres > 0 ? f.totalCost / f.litres * 100 : 0;
@@ -720,8 +756,10 @@ function fillupItemHtml(f, info, gap){
       <div class="item-main">
         <div class="item-title">${fmtDate(f.date)}${f.station ? ` · ${escapeHtml(stationName(f.station))}` : ''}</div>
         <div class="item-meta">${milesText(f.odometer)} mi · ${num(f.litres, 2)} L · ${num(ppl, 1)}p/L · ${money(f.totalCost)}</div>
-        ${gapText ? `<div class="item-note">Since last fill: ${gapText}</div>` : ''}
-        ${info && info.kind === 'segment' ? `<div class="item-note">${num(info.seg.cost / info.seg.miles * 100, 1)}p a mile on ${escapeHtml(stationName(info.seg.station) || 'the previous')} fuel</div>` : ''}
+        ${gapText ? `<div class="item-note">Since ${gap.fromStart ? 'starting point' : 'last fill'}: ${gapText}</div>` : ''}
+        ${info && info.kind === 'segment' ? `<div class="item-note">${info.seg.cost != null
+          ? `${num(info.seg.cost / info.seg.miles * 100, 1)}p a mile on ${escapeHtml(stationName(info.seg.station) || 'the previous')} fuel`
+          : 'First tank from your starting point, so no cost per mile'}</div>` : ''}
         ${f.notes ? `<div class="item-note">${escapeHtml(f.notes)}</div>` : ''}
       </div>
       ${badge}
@@ -748,9 +786,18 @@ function renderFillups(){
   const names = stationDisplayNames();
   document.getElementById('station-options').innerHTML = [...visits.entries()].sort((a, b) => b[1] - a[1])
     .map(([key]) => `<option value="${escapeHtml(capitaliseWords(names.get(key)))}"></option>`).join('');
+  const sp = startPoint(v);
+  const startRow = sp ? `
+    <button class="item" onclick="switchView('vehicles'); editVehicle('${v.id}')">
+      <div class="item-main">
+        <div class="item-title">${fmtDate(sp.date)} · Starting point</div>
+        <div class="item-meta">${milesText(sp.odometer)} mi${sp.fullTank ? ' · tank full' : ''}</div>
+      </div>
+      <span class="badge muted">Start</span>
+    </button>` : '';
   listEl.innerHTML = s.count
-    ? sortByOdometer(s.list).reverse().map(f => fillupItemHtml(f, s.byFill.get(f.id), s.gaps.get(f.id))).join('')
-    : '<p class="empty">No fill-ups yet. Log your first one above. Fill to full so it can be your starting point.</p>';
+    ? sortByOdometer(s.list).reverse().map(f => fillupItemHtml(f, s.byFill.get(f.id), s.gaps.get(f.id))).join('') + startRow
+    : startRow + '<p class="empty">No fill-ups yet. Log your first one above. Fill to full so MPG can be measured from it.</p>';
   updateFillupPreview();
 }
 
@@ -843,21 +890,24 @@ function fillupPreviewText(){
   const d = draftFillup();
   if(!d || !d.odometer || !d.litres) return null;
   const others = fillups.filter(f => f.vehicleId === d.vehicleId && f.id !== editingFillupId);
-  const info = computeSegments([...others, d]).byFill.get('__draft');
+  const info = computeSegments([...others, d], selectedVehicle()).byFill.get('__draft');
   if(info.kind === 'segment'){
     const seg = info.seg;
-    return { text: `${milesText(seg.miles)} miles since your last full tank: ${num(seg.mpg, 1)} mpg${d.totalCost ? `, ${num(seg.cost / seg.miles * 100, 1)}p a mile` : ''}.`, mpg: seg.mpg };
+    const since = seg.fromStart ? 'your starting point' : 'your last full tank';
+    const ppm = seg.cost != null && d.totalCost ? `, ${num(seg.cost / seg.miles * 100, 1)}p a mile` : '';
+    return { text: `${milesText(seg.miles)} miles since ${since}: ${num(seg.mpg, 1)} mpg${ppm}.`, mpg: seg.mpg };
   }
   if(info.kind === 'partial') return { text: 'Top-up: these litres count towards the MPG at your next full tank.' };
   return { text: d.missedPrevious
-    ? 'No MPG for this tank because of the missed fill-up. It becomes your new starting point.'
-    : 'This full tank is your starting point. MPG shows from your next full tank.' };
+    ? 'No MPG for this tank because of the missed fill-up. It becomes your new baseline.'
+    : 'This full tank is your MPG baseline. MPG shows from your next full tank.' };
 }
 
 function odometerWarning(){
   const d = draftFillup();
   if(!d || !d.odometer) return null;
-  const others = fillups.filter(f => f.vehicleId === d.vehicleId && f.id !== editingFillupId);
+  const sp = startPoint(selectedVehicle());
+  const others = fillups.filter(f => f.vehicleId === d.vehicleId && f.id !== editingFillupId).concat(sp ? [sp] : []);
   const before = others.filter(f => f.date <= d.date).map(f => f.odometer);
   const after = others.filter(f => f.date > d.date).map(f => f.odometer);
   if(before.length && d.odometer < Math.max(...before)) return `That's lower than an earlier reading (${milesText(Math.max(...before))} miles). Check the odometer.`;
@@ -926,6 +976,7 @@ function renderVehicles(){
           <div class="item-main">
             <div class="item-title">${escapeHtml(v.name)}${v.registration ? `<span class="plate">${escapeHtml(v.registration)}</span>` : ''}</div>
             <div class="item-meta">${escapeHtml(v.fuelType)} · ${s.count} fill-up${s.count === 1 ? '' : 's'}${s.overall.mpg != null ? ` · ${num(s.overall.mpg, 1)} mpg` : ''}</div>
+            ${v.startDate && v.startOdometer != null ? `<div class="item-note">From ${fmtDate(v.startDate)} at ${milesText(v.startOdometer)} miles${v.startTankFull ? ', tank full' : ''}</div>` : ''}
           </div>
           <div class="vehicle-actions">
             ${v.id === selectedVehicleId ? '<span class="badge">Selected</span>' : ''}
@@ -942,6 +993,9 @@ function resetVehicleForm(){
   document.getElementById('v-name').value = '';
   document.getElementById('v-reg').value = '';
   document.getElementById('v-fuel').value = 'Petrol';
+  document.getElementById('v-start-date').value = todayStr();
+  document.getElementById('v-start-odo').value = '';
+  document.getElementById('v-start-full').checked = false;
   document.getElementById('v-edit-btns').hidden = true;
 }
 
@@ -953,6 +1007,10 @@ function editVehicle(id){
   document.getElementById('v-name').value = v.name;
   document.getElementById('v-reg').value = v.registration;
   document.getElementById('v-fuel').value = v.fuelType;
+  const firstFill = sortByOdometer(fillups.filter(f => f.vehicleId === v.id))[0];
+  document.getElementById('v-start-date').value = v.startDate || (firstFill ? firstFill.date : todayStr());
+  document.getElementById('v-start-odo').value = v.startOdometer != null ? v.startOdometer : '';
+  document.getElementById('v-start-full').checked = v.startTankFull;
   document.getElementById('v-edit-btns').hidden = false;
   setStatus('v-status', '', false);
   document.getElementById('v-name').focus();
@@ -961,7 +1019,17 @@ function editVehicle(id){
 async function saveVehicle(){
   const name = val('v-name').trim();
   if(!name){ setStatus('v-status', 'Give the vehicle a name.', true); return; }
-  const payload = { name, registration: val('v-reg').trim().toUpperCase(), fuel_type: val('v-fuel') };
+  const startDate = val('v-start-date') || null;
+  const startOdometer = numVal('v-start-odo');
+  if(startDate == null || startOdometer == null){
+    setStatus('v-status', 'Enter the starting date and mileage.', true);
+    return;
+  }
+  const payload = {
+    name, registration: val('v-reg').trim().toUpperCase(), fuel_type: val('v-fuel'),
+    start_date: startDate, start_odometer: startOdometer,
+    start_tank_full: startDate != null && document.getElementById('v-start-full').checked
+  };
   const wasEditing = !!editingVehicleId;
   const { error } = wasEditing
     ? await sb.from('fuel_vehicles').update(payload).eq('id', editingVehicleId)

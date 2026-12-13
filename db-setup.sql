@@ -14,6 +14,14 @@ create table if not exists fuel_vehicles (
   created_at timestamptz not null default now()
 );
 
+-- Starting point (e.g. when you bought it): counts towards miles tracked
+-- and miles per day. The app asks for it; the columns allow null only for
+-- vehicles added before it existed. Only if the tank was full then can the first
+-- fill-up afterwards give an MPG.
+alter table fuel_vehicles add column if not exists start_date date;
+alter table fuel_vehicles add column if not exists start_odometer numeric;
+alter table fuel_vehicles add column if not exists start_tank_full boolean not null default false;
+
 -- One row per visit to the pump. MPG is worked out in the app between
 -- consecutive full-tank fill-ups (odometer difference / litres put in since
 -- the previous full tank). missed_previous marks that a fill-up before this
