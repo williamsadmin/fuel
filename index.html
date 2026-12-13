@@ -189,7 +189,7 @@
           <div class="field"><label class="lbl" for="f-litres">Litres</label><input type="number" inputmode="decimal" min="0" step="0.01" id="f-litres" placeholder="0.00" oninput="onPriceInput()"></div>
           <div class="field"><label class="lbl" for="f-total">Cost £</label><input type="number" inputmode="decimal" min="0" step="0.01" id="f-total" placeholder="0.00" oninput="onPriceInput()"></div>
         </div>
-        <div class="field"><label class="lbl" for="f-station">Station</label><input type="text" id="f-station" list="station-options" placeholder="e.g. Costco Derby" autocomplete="off"><datalist id="station-options"></datalist></div>
+        <div class="field"><label class="lbl" for="f-station">Station</label><input type="text" id="f-station" list="station-options" placeholder="e.g. Tesco Extra" autocomplete="off"><datalist id="station-options"></datalist></div>
         <label class="check"><input type="checkbox" id="f-full" checked onchange="updateFillupPreview()"><span><strong>Filled to full</strong><small>Untick for a top-up. MPG is measured between full tanks.</small></span></label>
         <label class="check"><input type="checkbox" id="f-missed" onchange="updateFillupPreview()"><span><strong>I missed logging a fill-up before this one</strong><small>Skips the MPG for this tank so the gap doesn't throw it off.</small></span></label>
         <div class="field"><label class="lbl" for="f-notes">Notes (optional)</label><input type="text" id="f-notes" placeholder="e.g. Motorway trip"></div>
@@ -221,7 +221,7 @@
         <p class="item-note" style="margin:0 0 8px;">The date and mileage when you got it or started tracking. Miles tracked and miles per day count from here.</p>
         <div class="grid2">
           <div class="field"><label class="lbl" for="v-start-date">Date</label><input type="date" id="v-start-date"></div>
-          <div class="field"><label class="lbl" for="v-start-odo">Mileage</label><input type="number" inputmode="numeric" min="0" step="1" id="v-start-odo" placeholder="e.g. 44886"></div>
+          <div class="field"><label class="lbl" for="v-start-odo">Mileage</label><input type="number" inputmode="numeric" min="0" step="1" id="v-start-odo" placeholder="e.g. 32000"></div>
         </div>
         <label class="check"><input type="checkbox" id="v-start-full"><span><strong>Tank was full at this point</strong><small>Only tick if it was filled to full, so your first fill-up can give an MPG. Leave unticked if you're not sure.</small></span></label>
         <button class="btn" onclick="saveVehicle()">Save vehicle</button>
