@@ -461,9 +461,15 @@ function stationDisplayNames(){
   return names;
 }
 
+// First letter of each word in capitals; the rest left as typed, so "BP"
+// or "McColl's" stay as they are.
+function capitaliseWords(s){
+  return (s || '').trim().replace(/\s+/g, ' ').replace(/(^|\s)(\S)/g, (m, sp, c) => sp + c.toUpperCase());
+}
+
 function stationName(name){
   const key = stationKey(name);
-  return key ? (stationDisplayNames().get(key) || name.trim()) : '';
+  return key ? capitaliseWords(stationDisplayNames().get(key) || name) : '';
 }
 
 // Visits and prices by where you filled up; MPG by whose fuel the tank used.
@@ -471,7 +477,7 @@ function stationStats(list, segments){
   const map = new Map();
   const entry = name => {
     const key = stationKey(name);
-    if(!map.has(key)) map.set(key, { name: stationName(name) || 'No station recorded', visits: 0, litres: 0, spent: 0, segs: [] });
+    if(!map.has(key)) map.set(key, { key, name: stationName(name) || 'No station recorded', visits: 0, litres: 0, spent: 0, segs: [] });
     return map.get(key);
   };
   list.forEach(f => { const e = entry(f.station); e.visits += 1; e.litres += f.litres; e.spent += f.totalCost; });
@@ -641,14 +647,64 @@ function renderDashboard(){
 }
 
 function stationItemHtml(st){
+  if(renamingStationKey !== null && renamingStationKey === st.key){
+    return `
+    <div class="item" style="cursor:default;flex-direction:column;align-items:stretch;">
+      <label class="lbl" for="station-rename-input">Show "${escapeHtml(st.name)}" as</label>
+      <input type="text" id="station-rename-input" value="${escapeHtml(st.name)}" autocomplete="off">
+      <p class="item-note" style="margin:6px 0 0;">Changes it on all ${st.visits} fill-up${st.visits === 1 ? '' : 's'} there, on every vehicle. Use another station's name to merge them.</p>
+      <div class="btn-row">
+        <button class="btn ghost" onclick="cancelRenameStation()">Cancel</button>
+        <button class="btn" onclick="saveRenameStation()">Save</button>
+      </div>
+      <div class="status" id="station-rename-status"></div>
+    </div>`;
+  }
   return `
     <div class="item" style="cursor:default;">
       <div class="item-main">
         <div class="item-title">${escapeHtml(st.name)}</div>
         <div class="item-meta">${st.visits} visit${st.visits === 1 ? '' : 's'}${st.ppl != null ? ` · ${num(st.ppl, 1)}p/L avg` : ''} · ${money(st.spent)} spent</div>
+        ${st.key ? `<button class="link-btn" style="padding:4px 0 0;font-size:13px;" onclick="startRenameStation('${encodeURIComponent(st.key)}')">Rename</button>` : ''}
       </div>
       ${st.mpg != null ? `<span class="badge">${num(st.mpg, 1)} mpg</span>` : '<span class="badge muted">No MPG yet</span>'}
     </div>`;
+}
+
+let renamingStationKey = null;
+
+function startRenameStation(encodedKey){
+  renamingStationKey = decodeURIComponent(encodedKey);
+  renderDashboard();
+  const input = document.getElementById('station-rename-input');
+  if(input){ input.focus(); input.select(); }
+}
+
+function cancelRenameStation(){
+  renamingStationKey = null;
+  renderDashboard();
+}
+
+// Writes the chosen name onto every fill-up at that station, so the stored
+// data matches what's shown and later fill-ups pick the same spelling.
+async function saveRenameStation(){
+  const key = renamingStationKey;
+  const newName = val('station-rename-input').trim().replace(/\s+/g, ' ');
+  if(!newName){ setStatus('station-rename-status', 'Enter a name.', true); return; }
+  const ids = fillups.filter(f => stationKey(f.station) === key).map(f => f.id);
+  const newKey = stationKey(newName);
+  if(newKey !== key){
+    const mergeInto = fillups.filter(f => stationKey(f.station) === newKey);
+    if(mergeInto.length && !confirm(`"${stationName(newName)}" already has ${mergeInto.length} fill-up${mergeInto.length === 1 ? '' : 's'}. Merge the two into one station called "${newName}"?`)) return;
+    ids.push(...mergeInto.map(f => f.id));
+  }
+  if(ids.length){
+    const { error } = await sb.from('fuel_fillups').update({ station: newName }).in('id', ids);
+    if(error){ setStatus('station-rename-status', error.message, true); return; }
+  }
+  renamingStationKey = null;
+  await loadData();
+  renderCurrentView();
 }
 
 // ---------- FILL-UPS ----------
@@ -690,7 +746,7 @@ function renderFillups(){
   fillups.forEach(f => { const key = stationKey(f.station); if(key) visits.set(key, (visits.get(key) || 0) + 1); });
   const names = stationDisplayNames();
   document.getElementById('station-options').innerHTML = [...visits.entries()].sort((a, b) => b[1] - a[1])
-    .map(([key]) => `<option value="${escapeHtml(names.get(key))}"></option>`).join('');
+    .map(([key]) => `<option value="${escapeHtml(capitaliseWords(names.get(key)))}"></option>`).join('');
   listEl.innerHTML = s.count
     ? sortByOdometer(s.list).reverse().map(f => fillupItemHtml(f, s.byFill.get(f.id), s.gaps.get(f.id))).join('')
     : '<p class="empty">No fill-ups yet. Log your first one above. Fill to full so it can be your starting point.</p>';
@@ -835,7 +891,7 @@ async function saveFillup(){
     vehicle_id: v.id, date, odometer, litres, total_cost: round2(total),
     full_tank: document.getElementById('f-full').checked,
     missed_previous: document.getElementById('f-missed').checked,
-    station: val('f-station').trim(), notes: val('f-notes').trim()
+    station: stationName(val('f-station')), notes: val('f-notes').trim()
   };
   const wasEditing = !!editingFillupId;
   const { error } = wasEditing
