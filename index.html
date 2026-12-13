@@ -179,7 +179,7 @@
         <div class="field"><label class="lbl" for="f-vehicle">Vehicle</label><select id="f-vehicle" onchange="onFillupVehicleChange()"></select></div>
         <div class="grid2">
           <div class="field"><label class="lbl" for="f-date">Date</label><input type="date" id="f-date" onchange="updateFillupPreview()"></div>
-          <div class="field"><label class="lbl" for="f-odo">Odometer (miles)</label><input type="number" inputmode="numeric" min="0" step="1" id="f-odo" oninput="updateFillupPreview()"></div>
+          <div class="field"><label class="lbl" for="f-odo">Odometer (miles)</label><input type="number" inputmode="numeric" min="0" step="1" id="f-odo" oninput="updateFillupPreview()"><div class="item-note" id="f-odo-note" style="margin-top:4px;" hidden></div></div>
         </div>
         <div class="seg" role="group" aria-label="What you're entering">
           <button type="button" data-mode="pl" onclick="setPriceMode('pl')">Price &amp; litres</button>
@@ -187,7 +187,7 @@
           <button type="button" data-mode="tl" onclick="setPriceMode('tl')">Cost &amp; litres</button>
         </div>
         <div class="grid3">
-          <div class="field"><label class="lbl" for="f-ppl">Pence/litre</label><input type="number" inputmode="decimal" min="0" step="any" id="f-ppl" placeholder="e.g. 192.9" oninput="onPriceInput()" onchange="tidyPplField('f-ppl'); onPriceInput();"></div>
+          <div class="field"><label class="lbl" for="f-ppl">Pence/litre</label><input type="number" inputmode="decimal" min="0" step="any" id="f-ppl" placeholder="192.9" oninput="onPriceInput()" onchange="tidyPplField('f-ppl'); onPriceInput();"></div>
           <div class="field"><label class="lbl" for="f-litres">Litres</label><input type="number" inputmode="decimal" min="0" step="0.01" id="f-litres" placeholder="0.00" oninput="onPriceInput()"></div>
           <div class="field"><label class="lbl" for="f-total">Cost £</label><input type="number" inputmode="decimal" min="0" step="0.01" id="f-total" placeholder="0.00" oninput="onPriceInput()"></div>
         </div>
@@ -254,7 +254,7 @@
         <div class="grid3">
           <div class="field"><label class="lbl" for="t-miles">Miles</label><input type="number" inputmode="decimal" min="0" id="t-miles" oninput="renderTripCalc()"></div>
           <div class="field"><label class="lbl" for="t-mpg">MPG</label><input type="number" inputmode="decimal" min="0" step="0.1" id="t-mpg" oninput="renderTripCalc()"></div>
-          <div class="field"><label class="lbl" for="t-ppl">Price p/L</label><input type="number" inputmode="decimal" min="0" step="any" id="t-ppl" placeholder="e.g. 192.9" oninput="renderTripCalc()" onchange="tidyPplField('t-ppl'); renderTripCalc();"></div>
+          <div class="field"><label class="lbl" for="t-ppl">Price p/L</label><input type="number" inputmode="decimal" min="0" step="any" id="t-ppl" placeholder="192.9" oninput="renderTripCalc()" onchange="tidyPplField('t-ppl'); renderTripCalc();"></div>
         </div>
         <label class="check"><input type="checkbox" id="t-return" onchange="renderTripCalc()"><span><strong>Return trip</strong><small>Doubles the distance.</small></span></label>
         <button class="link-btn" id="t-fill-btn" onclick="fillTripFromVehicle()" hidden></button>
@@ -768,7 +768,7 @@ function fillupItemHtml(f, info, gap){
   if(info && info.kind === 'segment') badge = `<span class="badge">${num(info.seg.mpg, 1)} mpg</span>`;
   else if(info && info.kind === 'partial') badge = '<span class="badge muted">Top-up</span>';
   const ppl = f.litres > 0 ? f.totalCost / f.litres * 100 : 0;
-  const gapText = gap ? `${gap.days} day${gap.days === 1 ? '' : 's'} · ${milesText(gap.miles)} miles${gap.perDay != null ? ` · ${milesText(gap.perDay)} a day` : ''}` : '';
+  const gapText = gap ? `${gap.days} day${gap.days === 1 ? '' : 's'} · ${milesText(gap.miles)} miles${gap.perDay != null ? ` · ${milesText(gap.perDay)} miles per day, on average` : ''}` : '';
   return `
     <button class="item" onclick="editFillup('${f.id}')">
       <div class="item-main">
@@ -984,7 +984,27 @@ function odometerWarning(){
   return null;
 }
 
+// Miles since the latest earlier record (fill-up or starting point) below
+// the reading typed, so a mistyped odometer stands out straight away.
+function updateOdometerNote(){
+  const el = document.getElementById('f-odo-note');
+  const d = draftFillup();
+  const records = d && d.odometer
+    ? fillups.filter(f => f.vehicleId === d.vehicleId && f.id !== editingFillupId).concat(startPoint(formVehicle()) || [])
+        .filter(f => f.odometer <= d.odometer)
+    : [];
+  const last = records.length ? sortByOdometer(records).pop() : null;
+  el.hidden = !last;
+  if(!last) return;
+  const miles = d.odometer - last.odometer;
+  const days = daysBetween(last.date, d.date);
+  const shortDate = new Date(last.date + 'T00:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+  const when = last.isStart ? 'starting point' : `last fill-up on ${shortDate}`;
+  el.textContent = `${milesText(miles)} mile${miles === 1 ? '' : 's'}${days > 0 ? ` in ${days} day${days === 1 ? '' : 's'}` : ''} since ${when}`;
+}
+
 function updateFillupPreview(){
+  updateOdometerNote();
   const el = document.getElementById('f-preview');
   const warning = odometerWarning();
   const preview = fillupPreviewText();
