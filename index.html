@@ -139,6 +139,7 @@
     <div class="auth-links"><a onclick="forgotPassword()">Forgot password?</a></div>
   </div>
   <p class="sub" style="text-align:center;font-size:13px;">Already use another Williams Administration app? Log in with the same email and password.</p>
+  <p class="sub" style="text-align:center;font-size:13px;">Having any issues? Email <a href="mailto:contact@williamsadmin.co.uk" style="color:var(--accent);">contact@williamsadmin.co.uk</a></p>
 </div>
 
 <!-- SET A NEW PASSWORD (from an emailed reset link) -->
@@ -375,10 +376,16 @@ function money(n){ return '£' + num(Math.round((n + Number.EPSILON) * 100) / 10
 function milesText(n){ return num(Math.round(n), 0); }
 function round2(n){ return Math.round((n + Number.EPSILON) * 100) / 100; }
 function mpgFrom(miles, litres){ return litres > 0 ? miles / (litres / LITRES_PER_UK_GALLON) : null; }
+// Browsers report an unreachable server as "Load failed" (Safari) or
+// "Failed to fetch" (Chrome); say what that actually means.
+const NETWORK_ERROR_MSG = "Couldn't reach the server. Check your internet connection and try again. A security app or VPN (such as McAfee) can also block it.";
+function friendlyError(msg){
+  return /load failed|failed to fetch|networkerror|network request failed|fetch failed/i.test(msg || '') ? NETWORK_ERROR_MSG : msg;
+}
 function setStatus(id, msg, isError){
   const el = document.getElementById(id);
   if(!el) return;
-  el.textContent = msg;
+  el.textContent = isError ? friendlyError(msg) : msg;
   el.style.color = isError ? 'var(--bad)' : 'var(--good)';
 }
 function val(id){ return document.getElementById(id).value; }
@@ -1261,7 +1268,7 @@ async function loadData(){
   if(err){
     banner.textContent = /does not exist|schema cache/i.test(err.message)
       ? `The fuel tables aren't set up in the database yet. Run db-setup.sql in the Supabase SQL editor, then refresh. (${err.message})`
-      : `Couldn't load your data: ${err.message}`;
+      : `Couldn't load your data: ${friendlyError(err.message)}`;
   }
   vehicles = (vRes.data || []).map(rowToVehicle);
   fillups = (fRes.data || []).map(rowToFillup);
