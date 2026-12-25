@@ -103,6 +103,12 @@
   .plate{display:inline-block;background:#F7D117;color:#111;font-family:'Space Grotesk',sans-serif;font-weight:700;font-size:13px;letter-spacing:.06em;padding:2px 8px;border-radius:4px;margin-left:6px;vertical-align:1px;}
   .vehicle-card.selected{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent) inset;}
   .vehicle-actions{display:flex;gap:8px;align-items:center;}
+  .share-box{margin-top:18px;padding-top:16px;border-top:1px solid var(--line, rgba(255,255,255,.1));}
+  .share-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 0;font-size:14px;}
+  .share-row small{display:block;color:var(--dim);font-size:12px;}
+  .share-add{display:flex;gap:8px;margin-top:8px;}
+  .share-add input{flex:1;min-width:0;}
+  .share-add .btn{width:auto;padding-left:18px;padding-right:18px;margin:0;}
 
   /* Calculator */
   .results{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:4px;}
@@ -236,9 +242,10 @@
         <button class="btn" onclick="saveVehicle()">Save vehicle</button>
         <div class="btn-row" id="v-edit-btns" hidden>
           <button class="btn ghost" onclick="resetVehicleForm()">Cancel edit</button>
-          <button class="btn danger" onclick="deleteVehicle()">Delete</button>
+          <button class="btn danger" id="v-delete-btn" onclick="deleteVehicle()">Delete</button>
         </div>
         <div class="status" id="v-status"></div>
+        <div id="v-share" hidden></div>
       </div>
     </section>
 
@@ -341,6 +348,9 @@ let currentUser = null;
 let isSignup = false;
 let vehicles = [];
 let fillups = [];
+// Vehicles shared between people: rows of fuel_vehicle_shares you can see
+// (ones you've shared, and ones shared with you).
+let shares = [];
 let selectedVehicleId = null;
 let editingFillupId = null;
 let editingVehicleId = null;
@@ -393,7 +403,7 @@ function rowToVehicle(r){
   return {
     id: r.id, name: r.name, registration: r.registration || '', fuelType: r.fuel_type || 'Petrol', createdAt: r.created_at,
     startDate: r.start_date || null, startOdometer: r.start_odometer == null ? null : Number(r.start_odometer),
-    startTankFull: !!r.start_tank_full
+    startTankFull: !!r.start_tank_full, ownerId: r.owner_id
   };
 }
 
@@ -412,7 +422,7 @@ function rowToFillup(r){
   return {
     id: r.id, vehicleId: r.vehicle_id, date: r.date, odometer: Number(r.odometer), litres: Number(r.litres),
     totalCost: Number(r.total_cost), fullTank: r.full_tank !== false, missedPrevious: !!r.missed_previous,
-    station: r.station || '', notes: r.notes || '', createdAt: r.created_at || ''
+    station: r.station || '', notes: r.notes || '', createdAt: r.created_at || '', ownerId: r.owner_id
   };
 }
 
@@ -649,6 +659,9 @@ function noVehicleHtml(){
       <h2>Add your first vehicle</h2>
       <p class="sub">Then log each fill-up and your MPG and costs appear here.</p>
       <button class="btn" onclick="switchView('vehicles'); document.getElementById('v-name').focus();">Add a vehicle</button>
+      <p class="item-note" style="margin-top:16px;">Sharing a car with someone? Ask them to open it in Fuel → Vehicles → Edit and share it
+        with <strong>${escapeHtml(currentUser ? currentUser.email : 'your email')}</strong>. It appears here and either of you can log fill-ups.</p>
+      <button class="link-btn" style="margin-top:6px;" onclick="refreshShared()">Check for shared vehicles</button>
     </div>`;
 }
 
@@ -784,6 +797,7 @@ function fillupItemHtml(f, info, gap){
       <div class="item-main">
         <div class="item-title">${fmtDate(f.date)}${f.station ? ` · ${escapeHtml(stationName(f.station))}` : ''}</div>
         <div class="item-meta">${milesText(f.odometer)} mi · ${num(f.litres, 2)} L · ${num(ppl, 1)}p/L · ${money(f.totalCost)}</div>
+        ${f.ownerId && currentUser && f.ownerId !== currentUser.id ? `<div class="item-note">Logged by ${escapeHtml(personName(f.ownerId))}</div>` : ''}
         ${gapText ? `<div class="item-note">Since ${gap.fromStart ? 'starting point' : 'last fill'}: ${gapText}</div>` : ''}
         ${info && info.kind === 'segment' ? `<div class="item-note">${info.seg.cost != null
           ? `${num(info.seg.cost / info.seg.miles * 100, 1)}p a mile on ${escapeHtml(stationName(info.seg.station) || 'the previous')} fuel`
@@ -1117,6 +1131,7 @@ function renderVehicles(){
           <div class="item-main">
             <div class="item-title">${escapeHtml(v.name)}${v.registration ? `<span class="plate">${escapeHtml(v.registration)}</span>` : ''}</div>
             <div class="item-meta">${escapeHtml(v.fuelType)} · ${s.count} fill-up${s.count === 1 ? '' : 's'}${s.overall.mpg != null ? ` · ${num(s.overall.mpg, 1)} mpg` : ''}</div>
+            ${sharedNote(v) ? `<div class="item-note">${escapeHtml(sharedNote(v))}</div>` : ''}
             ${v.startDate && v.startOdometer != null ? `<div class="item-note">From ${fmtDate(v.startDate)} at ${milesText(v.startOdometer)} miles${v.startTankFull ? ', tank full' : ''}</div>` : ''}
           </div>
           <div class="vehicle-actions">
@@ -1138,6 +1153,7 @@ function resetVehicleForm(){
   document.getElementById('v-start-odo').value = '';
   document.getElementById('v-start-full').checked = false;
   document.getElementById('v-edit-btns').hidden = true;
+  document.getElementById('v-share').hidden = true;
 }
 
 function editVehicle(id){
@@ -1153,6 +1169,9 @@ function editVehicle(id){
   document.getElementById('v-start-odo').value = v.startOdometer != null ? v.startOdometer : '';
   document.getElementById('v-start-full').checked = v.startTankFull;
   document.getElementById('v-edit-btns').hidden = false;
+  // Only the person who added it can delete it; others can stop using it.
+  document.getElementById('v-delete-btn').hidden = !isMine(v);
+  renderShareBox();
   setStatus('v-status', '', false);
   document.getElementById('v-name').focus();
 }
@@ -1207,6 +1226,90 @@ async function deleteVehicle(){
   setStatus('v-status', 'Vehicle deleted.', false);
 }
 
+// ---------- SHARING A VEHICLE ----------
+// A vehicle can be shared with anyone by email; once they log in, it shows
+// in their Fuel too and either of you can log fill-ups for it.
+function isMine(v){ return !v.ownerId || (currentUser && v.ownerId === currentUser.id); }
+function personName(userId){
+  const s = shares.find(x => x.accepted_user_id === userId) || shares.find(x => x.owner_id === userId && x.owner_email);
+  if(!s) return 'someone else';
+  return s.accepted_user_id === userId ? s.invited_email : s.owner_email;
+}
+function sharedNote(v){
+  if(!isMine(v)){
+    const s = shares.find(x => x.vehicle_id === v.id && x.owner_email);
+    return 'Shared with you by ' + (s ? s.owner_email : 'its owner');
+  }
+  const people = shares.filter(x => x.vehicle_id === v.id).map(x => x.invited_email);
+  return people.length ? 'Shared with ' + people.join(', ') : '';
+}
+function renderShareBox(){
+  const box = document.getElementById('v-share');
+  const v = vehicles.find(x => x.id === editingVehicleId);
+  if(!v){ box.hidden = true; return; }
+  box.hidden = false;
+  if(!isMine(v)){
+    const s = shares.find(x => x.vehicle_id === v.id && x.accepted_user_id === currentUser.id);
+    box.innerHTML = `<div class="share-box">
+      <h2 style="font-size:17px;">Sharing</h2>
+      <p class="item-note">${escapeHtml(sharedNote(v))}. You can both log fill-ups and edit its details.</p>
+      ${s ? `<button class="btn ghost" style="margin-top:10px;" onclick="leaveVehicle('${s.id}')">Stop using this vehicle</button>` : ''}
+      <div class="status" id="v-share-status"></div></div>`;
+    return;
+  }
+  const list = shares.filter(x => x.vehicle_id === v.id);
+  box.innerHTML = `<div class="share-box">
+    <h2 style="font-size:17px;">Share this vehicle</h2>
+    <p class="item-note">Anyone you share it with sees its fill-ups and can log their own. They need a Williams Admin account with this email.</p>
+    ${list.map(x => `<div class="share-row"><span>${escapeHtml(x.invited_email)}<small>${x.accepted_user_id ? 'Using it' : 'Waiting for them to log in'}</small></span>
+      <button class="link-btn" onclick="unshareVehicle('${x.id}')">Remove</button></div>`).join('')}
+    <div class="share-add"><input type="email" id="v-share-email" placeholder="their@email.com" autocomplete="off" autocapitalize="none">
+      <button class="btn" onclick="shareVehicle()">Share</button></div>
+    <div class="status" id="v-share-status"></div></div>`;
+}
+async function shareVehicle(){
+  const v = vehicles.find(x => x.id === editingVehicleId);
+  const email = val('v-share-email').trim().toLowerCase();
+  if(!v || !email) return;
+  if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)){ setStatus('v-share-status', 'That email doesn\'t look right.', true); return; }
+  if(email === currentUser.email.toLowerCase()){ setStatus('v-share-status', 'That\'s your own email.', true); return; }
+  if(shares.some(x => x.vehicle_id === v.id && x.invited_email === email)){ setStatus('v-share-status', 'Already shared with them.', true); return; }
+  const { error } = await sb.from('fuel_vehicle_shares').insert({ vehicle_id: v.id, owner_id: currentUser.id, owner_email: currentUser.email.toLowerCase(), invited_email: email });
+  if(error){
+    setStatus('v-share-status', /does not exist|schema cache/i.test(error.message)
+      ? 'Sharing isn\'t set up in the database yet. Run homestead-all.sql in Supabase, then try again.' : friendlyError(error.message), true);
+    return;
+  }
+  await loadData();
+  renderCurrentView();
+  renderShareBox();
+  setStatus('v-share-status', `Shared with ${email}. It shows in their Fuel next time they open it.`, false);
+}
+async function unshareVehicle(id){
+  const s = shares.find(x => x.id === id);
+  if(!s || !confirm(`Stop sharing with ${s.invited_email}? Fill-ups they've logged stay on the vehicle.`)) return;
+  const { error } = await sb.from('fuel_vehicle_shares').delete().eq('id', id);
+  if(error){ setStatus('v-share-status', friendlyError(error.message), true); return; }
+  await loadData();
+  renderCurrentView();
+  renderShareBox();
+}
+async function leaveVehicle(id){
+  const v = vehicles.find(x => x.id === editingVehicleId);
+  if(!confirm(`Stop using ${v ? v.name : 'this vehicle'}? It disappears from your Fuel; the fill-ups stay with its owner.`)) return;
+  const { error } = await sb.from('fuel_vehicle_shares').delete().eq('id', id);
+  if(error){ setStatus('v-share-status', friendlyError(error.message), true); return; }
+  await loadData();
+  resetVehicleForm();
+  renderCurrentView();
+  setStatus('v-status', 'Removed from your vehicles.', false);
+}
+async function refreshShared(){
+  try{ await sb.rpc('fuel_accept_shares'); } catch(e){}
+  await loadData();
+  renderCurrentView();
+}
+
 // ---------- CALCULATORS ----------
 function resultTile(label, value){ return tileHtml(label, value); }
 
@@ -1256,10 +1359,13 @@ function fillTripFromVehicle(){
 
 // ---------- DATA ----------
 async function loadData(){
-  const [vRes, fRes] = await Promise.all([
-    sb.from('fuel_vehicles').select('*').eq('owner_id', currentUser.id).order('created_at', { ascending: true }),
-    sb.from('fuel_fillups').select('*').eq('owner_id', currentUser.id).order('odometer', { ascending: true })
+  // Your own vehicles and any shared with you (the database decides which).
+  const [vRes, fRes, sRes] = await Promise.all([
+    sb.from('fuel_vehicles').select('*').order('created_at', { ascending: true }),
+    sb.from('fuel_fillups').select('*').order('odometer', { ascending: true }),
+    sb.from('fuel_vehicle_shares').select('*').order('created_at', { ascending: true })
   ]);
+  shares = sRes.error ? [] : (sRes.data || []);
   const err = vRes.error || fRes.error;
   const banner = document.getElementById('data-error');
   banner.hidden = !err;
@@ -1278,7 +1384,7 @@ async function loadData(){
 }
 
 async function deleteAllData(){
-  if(!confirm('Delete every vehicle and fill-up you have logged here? This cannot be undone.')) return;
+  if(!confirm('Delete every vehicle you added and all their fill-ups? Vehicles shared with you are left alone. This cannot be undone.')) return;
   if(!confirm('Really sure? There is no way to get them back.')) return;
   const { error } = await sb.from('fuel_vehicles').delete().eq('owner_id', currentUser.id);
   if(error){ setStatus('a-delete-status', error.message, true); return; }
@@ -1336,6 +1442,8 @@ async function onLoggedIn(user){
   document.getElementById('reset-screen').style.display = 'none';
   document.getElementById('app-screen').style.display = 'block';
   selectedVehicleId = null;
+  // Vehicles someone has shared with this email become yours to use too.
+  try{ await sb.rpc('fuel_accept_shares'); } catch(e){}
   await loadData();
   resetFillupForm();
   resetVehicleForm();
