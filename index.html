@@ -779,7 +779,7 @@ async function saveRenameStation(){
   const newKey = stationKey(newName);
   if(newKey !== key){
     const mergeInto = fillups.filter(f => stationKey(f.station) === newKey);
-    if(mergeInto.length && !confirm(`"${stationName(newName)}" already has ${mergeInto.length} fill-up${mergeInto.length === 1 ? '' : 's'}. Merge the two into one station called "${newName}"?`)) return;
+    if(mergeInto.length && !await hsConfirm(`"${stationName(newName)}" already has ${mergeInto.length} fill-up${mergeInto.length === 1 ? '' : 's'}. Merge the two into one station called "${newName}"?`)) return;
     ids.push(...mergeInto.map(f => f.id));
   }
   if(ids.length){
@@ -1089,7 +1089,7 @@ async function saveFillup(){
   if(!litres || litres <= 0){ setStatus('f-status', 'Enter how many litres you put in.', true); return; }
   if(total == null || total < 0){ setStatus('f-status', 'Enter the total cost (or the price per litre).', true); return; }
   const warning = odometerWarning();
-  if(warning && !confirm(`${warning}\n\nSave anyway?`)) return;
+  if(warning && !await hsConfirm(`${warning}\n\nSave anyway?`)) return;
   const preview = fillupPreviewText();
 
   const payload = {
@@ -1116,7 +1116,7 @@ async function saveFillup(){
 }
 
 async function deleteFillup(){
-  if(!editingFillupId || !confirm('Delete this fill-up?')) return;
+  if(!editingFillupId || !await hsConfirm('Delete this fill-up?')) return;
   const { error } = await sb.from('fuel_fillups').delete().eq('id', editingFillupId);
   if(error){ setStatus('f-status', error.message, true); return; }
   await loadData();
@@ -1223,7 +1223,7 @@ async function deleteVehicle(){
   const v = vehicles.find(x => x.id === editingVehicleId);
   if(!v) return;
   const n = fillups.filter(f => f.vehicleId === v.id).length;
-  if(!confirm(`Delete ${v.name}${n ? ` and its ${n} fill-up${n === 1 ? '' : 's'}` : ''}? This can't be undone.`)) return;
+  if(!await hsConfirm(`Delete ${v.name}${n ? ` and its ${n} fill-up${n === 1 ? '' : 's'}` : ''}? This can't be undone.`)) return;
   const { error } = await sb.from('fuel_vehicles').delete().eq('id', v.id);
   if(error){ setStatus('v-status', error.message, true); return; }
   await loadData();
@@ -1320,7 +1320,7 @@ async function shareVehicle(){
 }
 async function unshareVehicle(id){
   const s = shares.find(x => x.id === id);
-  if(!s || !confirm(`Stop sharing with ${s.invited_email}? Fill-ups they've logged stay on the vehicle.`)) return;
+  if(!s || !await hsConfirm(`Stop sharing with ${s.invited_email}? Fill-ups they've logged stay on the vehicle.`)) return;
   const { error } = await sb.from('fuel_vehicle_shares').delete().eq('id', id);
   if(error){ setStatus('v-share-status', friendlyError(error.message), true); return; }
   await loadData();
@@ -1329,7 +1329,7 @@ async function unshareVehicle(id){
 }
 async function leaveVehicle(id){
   const v = vehicles.find(x => x.id === editingVehicleId);
-  if(!confirm(`Stop using ${v ? v.name : 'this vehicle'}? It disappears from your Fuel; the fill-ups stay with its owner.`)) return;
+  if(!await hsConfirm(`Stop using ${v ? v.name : 'this vehicle'}? It disappears from your Fuel; the fill-ups stay with its owner.`)) return;
   const { error } = await sb.from('fuel_vehicle_shares').delete().eq('id', id);
   if(error){ setStatus('v-share-status', friendlyError(error.message), true); return; }
   await loadData();
@@ -1417,8 +1417,8 @@ async function loadData(){
 }
 
 async function deleteAllData(){
-  if(!confirm('Delete every vehicle you added and all their fill-ups? Vehicles shared with you are left alone. This cannot be undone.')) return;
-  if(!confirm('Really sure? There is no way to get them back.')) return;
+  if(!await hsConfirm('Delete every vehicle you added and all their fill-ups? Vehicles shared with you are left alone. This cannot be undone.')) return;
+  if(!await hsConfirm('Really sure? There is no way to get them back.')) return;
   const { error } = await sb.from('fuel_vehicles').delete().eq('owner_id', currentUser.id);
   if(error){ setStatus('a-delete-status', error.message, true); return; }
   await loadData();
