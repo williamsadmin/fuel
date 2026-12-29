@@ -1,5 +1,5 @@
 // Fuel Tracker service worker: makes the app installable and lets it open offline.
-const CACHE = 'fuel-tracker-v9';
+const CACHE = 'fuel-tracker-v10';
 const SHELL = [
   './',
   './index.html',
