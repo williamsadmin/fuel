@@ -1259,7 +1259,7 @@ function renderShareBox(){
   const list = shares.filter(x => x.vehicle_id === v.id);
   box.innerHTML = `<div class="share-box">
     <h2 style="font-size:17px;">Share this vehicle</h2>
-    <p class="item-note">Anyone you share it with sees its fill-ups and can log their own. Share it with a friend from Home: open Friends, tap Share next to them and tick this vehicle.</p>
+    <p class="item-note">Anyone you share it with sees its fill-ups and can log their own. Share it with a friend from Home: open Friends, tap Share next to them and tick this vehicle. They accept it first.</p>
     ${list.map(x => `<div class="share-row"><span>${escapeHtml(x.invited_email)}<small>${x.accepted_user_id ? 'Using it' : 'They\'ll see it next time they open Fuel'}</small></span>
       <button class="link-btn" onclick="unshareVehicle('${x.id}')">Remove</button></div>`).join('')}
     <a class="btn ghost" href="https://home.williamsadmin.co.uk/#friends" style="display:block;text-align:center;text-decoration:none;margin-top:10px;">Share with a friend in Home &#8599;</a>
