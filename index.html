@@ -106,13 +106,6 @@
   .share-box{margin-top:18px;padding-top:16px;border-top:1px solid var(--line, rgba(255,255,255,.1));}
   .share-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 0;font-size:14px;}
   .share-row small{display:block;color:var(--dim);font-size:12px;}
-  .share-add{display:flex;gap:8px;margin-top:8px;}
-  .share-add input{flex:1;min-width:0;}
-  .friend-pick{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px;}
-  .friend-pick:empty{display:none;}
-  .friend-pick .fp-label{width:100%;font-size:12.5px;color:var(--dim);font-weight:600;}
-  .friend-pick button{background:var(--surface-2);border:1px solid var(--border);border-radius:999px;color:var(--text);font:inherit;font-size:13.5px;font-weight:600;padding:6px 12px;cursor:pointer;}
-  .share-add .btn{width:auto;padding-left:18px;padding-right:18px;margin:0;}
 
   /* Calculator */
   .results{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:4px;}
@@ -1233,8 +1226,8 @@ async function deleteVehicle(){
 }
 
 // ---------- SHARING A VEHICLE ----------
-// A vehicle can be shared with anyone by email; once they log in, it shows
-// in their Fuel too and either of you can log fill-ups for it.
+// A vehicle is shared with a friend from Home → Friends (Share); once they
+// open Fuel it shows there too, and either of you can log fill-ups for it.
 function isMine(v){ return !v.ownerId || (currentUser && v.ownerId === currentUser.id); }
 function personName(userId){
   const s = shares.find(x => x.accepted_user_id === userId) || shares.find(x => x.owner_id === userId && x.owner_email);
@@ -1249,31 +1242,6 @@ function sharedNote(v){
   const people = shares.filter(x => x.vehicle_id === v.id).map(x => x.invited_email);
   return people.length ? 'Shared with ' + people.join(', ') : '';
 }
-// ---------- FRIENDS (Home → Friends) ----------
-// Friends can be picked when sharing, instead of typing their email.
-let hsFriends = null;
-async function friendsToShareWith(){
-  if(hsFriends) return hsFriends;
-  const { data, error } = await sb.rpc('homestead_friends_list');
-  // Not set up yet, or offline: just the email box.
-  hsFriends = error || !Array.isArray(data) ? [] : data.filter(f => f.status === 'accepted' && f.email);
-  if(error) setTimeout(() => { hsFriends = null; }, 60000);
-  return hsFriends;
-}
-async function showFriendPicker(boxId, inputId, onPick, already){
-  const box = document.getElementById(boxId);
-  if(!box) return;
-  const all = await friendsToShareWith();
-  const list = all.filter(f => !(already || []).includes(f.email));
-  if(!document.body.contains(box)) return;
-  box.innerHTML = list.length
-    ? '<div class="fp-label">Or pick a friend:</div>' + list.map(f =>
-        `<button type="button" data-email="${escapeHtml(f.email)}">${escapeHtml(f.display_name || '@' + f.username)}</button>`).join('')
-    : all.length ? '' : '<div class="fp-label">Tip: add friends in Home → Friends to pick them here.</div>';
-  box.querySelectorAll('button').forEach(b => b.onclick = () => { document.getElementById(inputId).value = b.dataset.email; onPick(); });
-}
-document.addEventListener('visibilitychange', () => { if(!document.hidden) hsFriends = null; });
-
 function renderShareBox(){
   const box = document.getElementById('v-share');
   const v = vehicles.find(x => x.id === editingVehicleId);
@@ -1291,32 +1259,11 @@ function renderShareBox(){
   const list = shares.filter(x => x.vehicle_id === v.id);
   box.innerHTML = `<div class="share-box">
     <h2 style="font-size:17px;">Share this vehicle</h2>
-    <p class="item-note">Anyone you share it with sees its fill-ups and can log their own. They need a Williams Admin account with this email.</p>
-    ${list.map(x => `<div class="share-row"><span>${escapeHtml(x.invited_email)}<small>${x.accepted_user_id ? 'Using it' : 'Waiting for them to log in'}</small></span>
+    <p class="item-note">Anyone you share it with sees its fill-ups and can log their own. Share it with a friend from Home: open Friends, tap Share next to them and tick this vehicle.</p>
+    ${list.map(x => `<div class="share-row"><span>${escapeHtml(x.invited_email)}<small>${x.accepted_user_id ? 'Using it' : 'They\'ll see it next time they open Fuel'}</small></span>
       <button class="link-btn" onclick="unshareVehicle('${x.id}')">Remove</button></div>`).join('')}
-    <div class="share-add"><input type="email" id="v-share-email" placeholder="their@email.com" autocomplete="off" autocapitalize="none">
-      <button class="btn" onclick="shareVehicle()">Share</button></div>
-    <div class="friend-pick" id="v-share-friends"></div>
+    <a class="btn ghost" href="https://home.williamsadmin.co.uk/#friends" style="display:block;text-align:center;text-decoration:none;margin-top:10px;">Share with a friend in Home &#8599;</a>
     <div class="status" id="v-share-status"></div></div>`;
-  showFriendPicker('v-share-friends', 'v-share-email', shareVehicle, list.map(x => x.invited_email));
-}
-async function shareVehicle(){
-  const v = vehicles.find(x => x.id === editingVehicleId);
-  const email = val('v-share-email').trim().toLowerCase();
-  if(!v || !email) return;
-  if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)){ setStatus('v-share-status', 'That email doesn\'t look right.', true); return; }
-  if(email === currentUser.email.toLowerCase()){ setStatus('v-share-status', 'That\'s your own email.', true); return; }
-  if(shares.some(x => x.vehicle_id === v.id && x.invited_email === email)){ setStatus('v-share-status', 'Already shared with them.', true); return; }
-  const { error } = await sb.from('fuel_vehicle_shares').insert({ vehicle_id: v.id, owner_id: currentUser.id, owner_email: currentUser.email.toLowerCase(), invited_email: email });
-  if(error){
-    setStatus('v-share-status', /does not exist|schema cache/i.test(error.message)
-      ? 'Sharing isn\'t set up in the database yet. Run homestead-all.sql in Supabase, then try again.' : friendlyError(error.message), true);
-    return;
-  }
-  await loadData();
-  renderCurrentView();
-  renderShareBox();
-  setStatus('v-share-status', `Shared with ${email}. It shows in their Fuel next time they open it.`, false);
 }
 async function unshareVehicle(id){
   const s = shares.find(x => x.id === id);
